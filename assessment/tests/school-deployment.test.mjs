@@ -33,7 +33,9 @@ test('school login and ballot migrations are scoped, vote-safe and applied once'
  for(const name of names)await db.query("INSERT INTO bms_vote_candidates(portfolio_id,name,class_name,photo_id) VALUES($1,$2,'',$3)",[id,name==='Rauda Mohammed Boresa'?'Abugri Favour':name,photo]);
  }
  await db.exec("INSERT INTO bms_vote_ballots(id,mode,generation,digest) VALUES(gen_random_uuid(),'demo',1,'test')");
- await assert.rejects(()=>applyBallotOrder(client),/existing election/);
+ assert.equal(await applyBallotOrder(client),false);
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM bms_vote_candidates WHERE number<>''")).rows[0].n,0);
+ assert.equal((await db.query('SELECT * FROM bms_vote_ballots')).rows.length,1);
  await db.exec('DELETE FROM bms_vote_ballots');
  await applyBallotOrder(client);
  await applyBallotOrder(client);

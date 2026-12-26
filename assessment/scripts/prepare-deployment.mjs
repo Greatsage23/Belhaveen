@@ -41,7 +41,8 @@ if(process.env.VERCEL_ENV!=='production'){
   await addBasic7Students(client);
   await completeBasic7ParentAccess(client);
   await activateAssessmentEntry(client);
-  await applyBallotOrder(client);
+  // Candidate substitution requires a fresh election. Never apply it on a later unrelated deployment.
+  if(process.env.APPLY_SCHOOL_BALLOT_021==='yes')await applyBallotOrder(client);
   await resetSchoolLogins(client);
   await client.query('COMMIT');console.log('School and election database setup complete. Existing accounts and records preserved.');
  }catch(error){await client.query('ROLLBACK');throw error;}finally{await client.end();}

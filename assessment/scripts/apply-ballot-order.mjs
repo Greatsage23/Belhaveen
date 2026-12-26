@@ -9,10 +9,10 @@ export async function applyBallotOrder(client){
  const bytes=await readFile(new URL('photos/rauda.webp',root));
  if(createHash('sha256').update(bytes).digest('hex')!=='fedc295dd3323ab4f96e027b50ee9a1f74492c08a47245396208379fd7bab5a2')throw Error('Unexpected replacement photo');
  await client.query('SELECT id FROM bms_vote_settings WHERE id=1 FOR UPDATE');
+ if((await client.query("SELECT 1 FROM bms_vote_runs WHERE status IN ('open','paused') OR (mode='real' AND started_at IS NOT NULL)")).rowCount ||
+    (await client.query('SELECT 1 FROM bms_vote_ballots LIMIT 1')).rowCount){console.warn('Ballot change deferred: election started or votes exist.');return false;}
  const {rows:roster}=await client.query('SELECT c.*,p.name AS portfolio FROM bms_vote_candidates c JOIN bms_vote_portfolios p ON p.id=c.portfolio_id WHERE p.active FOR UPDATE');
  if(roster.length!==32||Object.values(order).flat().length!==32)throw Error('Review changed ballot roster');
- if((await client.query("SELECT 1 FROM bms_vote_runs WHERE status IN ('open','paused') OR (mode='real' AND started_at IS NOT NULL)")).rowCount ||
-    (await client.query('SELECT 1 FROM bms_vote_ballots LIMIT 1')).rowCount)throw Error('Review existing election before replacing a candidate');
  const seen=new Set();
  for(const [portfolio,names] of Object.entries(order)){
   for(const [index,name] of names.entries()){
