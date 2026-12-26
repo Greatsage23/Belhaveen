@@ -14,7 +14,7 @@ export async function GET(){try{
 }catch{return Response.json({error:'Parent access is required.'},{status:403});}}
 
 export async function POST(request:Request){try{
-  origin(request);const a=await actor();if(!manager(a))return Response.json({error:'Access denied'},{status:403});
+  origin(request);const a=await actor();if(a.role!=='administrator')return Response.json({error:'Access denied'},{status:403});
   const input=z.object({name:z.string().trim().min(1).max(250),login:z.string().trim().min(1).max(150),password:z.string().min(12).max(128),studentIds:z.array(z.uuid()).min(1).max(30)}).parse(await request.json());
   const id=randomUUID(),digest=await hash(input.password);
   await transaction(async c=>{

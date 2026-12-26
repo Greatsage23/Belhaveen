@@ -25,7 +25,7 @@ export function dashboardActions(role:Role):DashboardAction[]{
     {label:'Student management',view:management,anchor:'Student-List'},
     {label:'Staff and teaching assignments',view:management,anchor:'Subject-Teachers'},
     {label:'Approve lesson notes',view:management,anchor:'Approve-Lesson-Notes'},
-    {label:'Academic year and term',view:'Settings',anchor:'academic-period'},
+    ...(role==='administrator'?[{label:'Manage Headteachers',view:management,anchor:'Manage-Heads'},{label:'Academic year and term',view:'Settings',anchor:'academic-period'}]:[]),
     {label:'Scorebook and publication',view:'Scorebook'},
     {label:'Reports',view:'Reports'},
     {label:'Overall performance',view:'Overall Performance'},
