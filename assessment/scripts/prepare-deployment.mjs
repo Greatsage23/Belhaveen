@@ -1,3 +1,5 @@
+import {resetSchoolLogins} from './reset-school-logins.mjs';
+import {applyBallotOrder} from './apply-ballot-order.mjs';
 import {activateAssessmentEntry} from './activate-assessment-entry.mjs';
 import {completeBasic7ParentAccess} from './complete-basic7-parent-access.mjs';
 import {addBasic7Students} from './add-basic7-students.mjs';
@@ -39,6 +41,8 @@ if(process.env.VERCEL_ENV!=='production'){
   await addBasic7Students(client);
   await completeBasic7ParentAccess(client);
   await activateAssessmentEntry(client);
+  await applyBallotOrder(client);
+  await resetSchoolLogins(client);
   await client.query('COMMIT');console.log('School and election database setup complete. Existing accounts and records preserved.');
  }catch(error){await client.query('ROLLBACK');throw error;}finally{await client.end();}
 }

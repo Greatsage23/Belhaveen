@@ -18,7 +18,7 @@ export async function GET(req:Request){
    const {rows:[settings]}=await c.query('SELECT * FROM bms_vote_settings WHERE id=1');
    const {rows:runs}=await c.query('SELECT * FROM bms_vote_runs ORDER BY mode');
    const {rows:portfolios}=await c.query('SELECT * FROM bms_vote_portfolios WHERE $1 OR active ORDER BY position,name',[admin]);
-   const {rows:candidates}=await c.query('SELECT c.* FROM bms_vote_candidates c JOIN bms_vote_portfolios p ON p.id=c.portfolio_id WHERE $1 OR p.active ORDER BY c.name',[admin]);
+   const {rows:candidates}=await c.query('SELECT c.* FROM bms_vote_candidates c JOIN bms_vote_portfolios p ON p.id=c.portfolio_id WHERE $1 OR p.active ORDER BY p.position,p.name,length(c.number),c.number,c.name',[admin]);
    if(!admin)return reply({settings,run:runs.find(r=>r.mode===settings.mode),portfolios,candidates});
    const {rows:results}=await c.query(`SELECT c.id,c.portfolio_id,r.mode,count(b.id)::integer votes FROM bms_vote_candidates c CROSS JOIN bms_vote_runs r LEFT JOIN bms_vote_choices v ON v.candidate_id=c.id LEFT JOIN bms_vote_ballots b ON b.id=v.ballot_id AND b.mode=r.mode AND b.generation=r.generation GROUP BY c.id,r.mode`);
    const {rows:totals}=await c.query('SELECT r.mode,count(b.id)::integer ballots FROM bms_vote_runs r LEFT JOIN bms_vote_ballots b ON b.mode=r.mode AND b.generation=r.generation GROUP BY r.mode');
