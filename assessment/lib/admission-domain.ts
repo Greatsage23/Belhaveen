@@ -1,4 +1,6 @@
 import {z} from 'zod';
+// The original class IDs are MD5 values cast to PostgreSQL uuid, with no RFC version bits.
+export const admissionClassId=z.guid();
 export const statuses={draft:'Draft',received:'Application Received',review:'Under Review',information:'Additional Information Required',interview:'Interview or Assessment Scheduled',offered:'Admission Offered',waitlisted:'Waitlisted',unsuccessful:'Application Unsuccessful',accepted:'Admission Accepted',enrolled:'Enrolment Completed'} as const;
 export type AdmissionStatus=keyof typeof statuses;
 export const documentKinds={photograph:'Passport photograph',proof_of_age:'Proof of age',report:'Previous school report',transfer:'Transfer letter',other:'Other requested document'} as const;

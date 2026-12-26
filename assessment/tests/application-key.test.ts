@@ -17,3 +17,9 @@ test('headteacher review is separate from teacher entry',()=>{
  for(const role of ['teacher','headteacher','student','parent','administrator'] as const)
   assert.equal(canNavigate(role,'Assessment Records'),role==='headteacher');
 });
+
+import {admissionClassId} from '../lib/admission-domain.ts';
+test('accept original PostgreSQL class identifiers while rejecting malformed input',()=>{
+ assert.ok(admissionClassId.safeParse('565e5a65-8323-d883-c1c9-2250594fb042').success);
+ assert.equal(admissionClassId.safeParse('Basic 1').success,false);
+});
