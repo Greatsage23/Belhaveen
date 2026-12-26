@@ -5,7 +5,8 @@ import {z} from 'zod';
 import {origin,limit,actor} from '../../../lib/auth';
 import {query,transaction} from '../../../lib/db';
 import {provisionStudent} from '../../../lib/provision-student';
-import {settings,emailReady,requestCode,verifyCode,parentEmail,admissionStaff,accessibleApplication,history,queueNotification,dispatchNotifications,digest} from '../../../lib/admissions';
+import {admissionPhone,issueKey,keyOwner} from '../../../lib/application-key';
+import {settings,admissionSession,emailReady,requestCode,verifyCode,parentEmail,admissionStaff,accessibleApplication,history,queueNotification,dispatchNotifications,digest} from '../../../lib/admissions';
 import {applicationSchema,settingsSchema,classOpen,assertCapacity,validTransition,statuses,type AdmissionStatus} from '../../../lib/admission-domain';
 export const runtime='nodejs';
 const uuid=z.uuid(),text=z.string().trim().max(2000),day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
@@ -15,14 +16,27 @@ export async function GET(request:Request){try{const url=new URL(request.url),mo
  if(mode==='detail'){const id=uuid.parse(url.searchParams.get('id')),row=await accessibleApplication(id,url.searchParams.get('admin')==='1');return reply({application:row,files:await query('SELECT id,kind,name,size,mime FROM bms_admission_files WHERE application_id=$1',[id]),history:await query('SELECT status,message,created_at FROM bms_admission_history WHERE application_id=$1 ORDER BY created_at',[id])});}
  let email:string|null=null;try{email=await parentEmail();}catch{}
  const classes=await query("SELECT c.*,count(a.id) FILTER(WHERE a.status IN ('offered','accepted','enrolled'))::int AS occupied FROM bms_admission_classes c LEFT JOIN bms_admissions a ON a.class_id=c.id GROUP BY c.id ORDER BY c.year DESC,c.name");
- return reply({config:{enabled:config.enabled&&emailReady(),requirements:config.requirements,contactPhone:config.contactPhone,contactEmail:config.contactEmail,years:config.years,requiredDocuments:config.requiredDocuments,extraFields:config.extraFields,retentionDays:config.retentionDays,logoPath:config.logoPath},classes,email,applications:email?await query("SELECT a.id,a.reference,a.status,a.data->>'studentName' AS name,c.name AS class_name,c.year FROM bms_admissions a LEFT JOIN bms_admission_classes c ON c.id=a.class_id WHERE a.email=$1 ORDER BY a.created_at DESC",[email]):[]});
+ return reply({config:{enabled:config.enabled,applicationFee:0,requirements:config.requirements,contactPhone:config.contactPhone,contactEmail:config.contactEmail,years:config.years,requiredDocuments:config.requiredDocuments,extraFields:config.extraFields,retentionDays:config.retentionDays,logoPath:config.logoPath},classes,email:email?.startsWith('key:')?'Private application access':email,applications:email?await query("SELECT a.id,a.reference,a.status,a.data->>'studentName' AS name,c.name AS class_name,c.year FROM bms_admissions a LEFT JOIN bms_admission_classes c ON c.id=a.class_id WHERE a.email=$1 ORDER BY a.created_at DESC",[email]):[]});
  }catch(e){return reply({error:e instanceof Error?e.message:'Unable to load admissions'},403);}}
 export async function POST(request:Request){try{origin(request);if(Number(request.headers.get('content-length')||0)>60000)throw Error('Application is too large');const raw=await request.text();if(raw.length>60000)throw Error('Application is too large');const p=JSON.parse(raw),action=String(p.action);
+ if(action==='issue-key'){
+  await limit(request,'admissions-issue');
+  if(!(await settings()).enabled)throw Error('Online applications are closed');
+  const phone=admissionPhone(p.phone),key=issueKey(),owner=keyOwner(phone,key);
+  await query('INSERT INTO bms_admissions(id,email,data) VALUES($1,$2,$3)',[randomUUID(),owner,JSON.stringify({phone:String(p.phone).trim()})]);
+  return reply({key});
+ }
+ if(action==='use-key'){
+  await limit(request,'admissions-key');
+  const owner=keyOwner(p.phone,p.key);
+  if(!(await query('SELECT 1 FROM bms_admissions WHERE email=$1 LIMIT 1',[owner])).length)throw Error('Check the phone number and application key');
+  return reply(await admissionSession(owner));
+ }
  if(action==='code')return reply(await requestCode(request,z.email().max(250).parse(p.email).toLowerCase()));
  if(action==='verify')return reply(await verifyCode(request,uuid.parse(p.challenge),z.string().regex(/^\d{6}$/).parse(p.code)));
  if(action==='logout'){const token=(await cookies()).get('bms_admission')?.value;if(token)await query('DELETE FROM bms_admission_sessions WHERE digest=$1',[digest(token)]);(await cookies()).delete('bms_admission');return reply({ok:true});}
  if(['draft','save','submit','accept'].includes(action)){const email=await parentEmail();await limit(request,'admission-write:'+email);const config=await settings();
-  if(action==='draft'){if(!config.enabled||!emailReady())throw Error('Applications are currently closed');const id=uuid.parse(p.id);await query('INSERT INTO bms_admissions(id,email) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',[id,email]);return reply({id});}
+  if(action==='draft'){if(!config.enabled)throw Error('Applications are currently closed');const id=uuid.parse(p.id);await query('INSERT INTO bms_admissions(id,email) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',[id,email]);return reply({id});}
   const id=uuid.parse(p.id);const result=await transaction(async c=>{const {rows:[row]}=await c.query('SELECT * FROM bms_admissions WHERE id=$1 AND email=$2 FOR UPDATE',[id,email]);if(!row)throw Error('Application not found');
    if(action==='accept'){if(row.status==='accepted'||row.status==='enrolled')return {ok:true};if(row.status!=='offered')throw Error('No admission offer is available');if(row.deadline&&new Date(row.deadline).toISOString().slice(0,10)<new Date().toISOString().slice(0,10))throw Error('The acceptance deadline has passed. Contact the school');await c.query("UPDATE bms_admissions SET status='accepted',version=version+1,updated_at=now() WHERE id=$1",[id]);await history(c,id,'accepted','Offer accepted by parent/guardian');await queueNotification(c,row,'accepted',config);return {ok:true};}
    if(action==='submit'&&row.status!=='draft'&&row.status!=='information')return {reference:row.reference};
@@ -34,14 +48,14 @@ export async function POST(request:Request){try{origin(request);if(Number(reques
    if(row.status==='draft'&&(!config.enabled||!classOpen(cl)))throw Error('Admissions for this class are closed');
    data=applicationSchema.parse(data);for(const field of config.extraFields)if(field.required&&!String((data.extra as Record<string,string>)?.[field.key]??'').trim())throw Error('Complete '+field.label);
    const {rows:files}=await c.query('SELECT kind FROM bms_admission_files WHERE application_id=$1',[id]);for(const kind of config.requiredDocuments)if(!(kind==='report'&&data.neverAttended)&&!files.some(f=>f.kind===kind))throw Error('Upload required document: '+kind.replaceAll('_',' '));
-   const {rows:[count]}=await c.query("SELECT count(*)::int AS n FROM bms_admissions WHERE class_id=$1 AND status IN ('offered','accepted','enrolled')",[classId]);if(count.n>=cl.capacity&&!cl.waitlist)throw Error('Admissions currently full for this class');
-   const status=count.n>=cl.capacity?'waitlisted':row.status==='information'?'review':'received';
+   const {rows:[count]}=await c.query("SELECT count(*)::int AS n FROM bms_admissions WHERE class_id=$1 AND status IN ('offered','accepted','enrolled')",[classId]);if(cl.capacity>0&&count.n>=cl.capacity&&!cl.waitlist)throw Error('Admissions currently full for this class');
+   const status=cl.capacity>0&&count.n>=cl.capacity?'waitlisted':row.status==='information'?'review':'received';
    const ref=row.reference||'BMS-'+cl.year.split('/')[1]+'-'+String((await c.query("SELECT nextval('bms_admission_number') AS n")).rows[0].n).padStart(4,'0');
    await c.query('UPDATE bms_admissions SET data=$1,class_id=$2,status=$3,reference=$4,submitted_at=COALESCE(submitted_at,now()),updated_at=now(),version=version+1 WHERE id=$5',[JSON.stringify(data),classId,status,ref,id]);await history(c,id,status,row.status==='information'?'Additional information submitted':'Application submitted');await queueNotification(c,{...row,reference:ref},'submission:'+row.version,config);return {reference:ref};
   });after(dispatchNotifications);return reply(result);
  }
  const staff=await admissionStaff();
- if(action==='settings'){if(staff.role!=='administrator')throw Error('Administrator access required');const config=settingsSchema.parse(p.config);if(config.enabled&&!emailReady())throw Error('Configure admission email delivery before opening applications');await query('UPDATE bms_admission_settings SET value=$1 WHERE id=true',[JSON.stringify(config)]);await query('INSERT INTO bms_audit(actor_id,action,target) VALUES($1,$2,$3)',[staff.id,'admissions-settings','admissions']);return reply({ok:true});}
+ if(action==='settings'){if(staff.role!=='administrator')throw Error('Administrator access required');const config=settingsSchema.parse(p.config);await query('UPDATE bms_admission_settings SET value=$1 WHERE id=true',[JSON.stringify(config)]);await query('INSERT INTO bms_audit(actor_id,action,target) VALUES($1,$2,$3)',[staff.id,'admissions-settings','admissions']);return reply({ok:true});}
  if(action==='class'){if(staff.role!=='administrator')throw Error('Administrator access required');const cl=z.object({id:uuid,name:z.string().trim().min(1).max(100),year:z.string().regex(/^20\d{2}\/20\d{2}$/),capacity:z.number().int().min(0).max(10000),enabled:z.boolean(),waitlist:z.boolean(),opens:day,closes:day}).parse(p.class);if(cl.opens&&cl.closes&&cl.closes<cl.opens)throw Error('Closing date must follow opening date');await transaction(async c=>{await c.query('SELECT id FROM bms_admission_classes WHERE id=$1 FOR UPDATE',[cl.id]);const {rows:[count]}=await c.query("SELECT count(*)::int AS n FROM bms_admissions WHERE class_id=$1 AND status IN ('offered','accepted','enrolled')",[cl.id]);if(cl.capacity<count.n)throw Error('Capacity cannot be below reserved places');await c.query('INSERT INTO bms_admission_classes(id,name,year,capacity,enabled,waitlist,opens,closes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET name=$2,year=$3,capacity=$4,enabled=$5,waitlist=$6,opens=$7,closes=$8',[cl.id,cl.name,cl.year,cl.capacity,cl.enabled,cl.waitlist,cl.opens,cl.closes]);await c.query('INSERT INTO bms_audit(actor_id,action,target) VALUES($1,$2,$3)',[staff.id,'admissions-class-settings',cl.id]);});return reply({ok:true});}
  if(action==='notify')return reply(await dispatchNotifications());
  if(action==='testEmail'){if(staff.role!=='administrator')throw Error('Administrator access required');const {sendEmail}=await import('../../../lib/admissions');await sendEmail((await settings()).contactEmail,'Belhaven admission email delivery test. Your email connection is working.');return reply({ok:true});}

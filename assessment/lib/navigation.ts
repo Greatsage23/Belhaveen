@@ -2,7 +2,7 @@ import type {Role} from './domain';
 
 const allowed:Record<Role,readonly string[]>={
   administrator:['Dashboard','Scorebook','Administrator','Resources','Reports','Overall Performance','Settings'],
-  headteacher:['Dashboard','Scorebook','Headteacher','Resources','Reports','Overall Performance','Settings'],
+  headteacher:['Dashboard','Assessment Records','Scorebook','Headteacher','Resources','Reports','Overall Performance','Settings'],
   teacher:['Dashboard','Scorebook','Teacher Portal','Resources','Settings'],
   parent:['Dashboard','Reports','Resources','Settings'],
   student:['Dashboard','Scorebook','Resources','Reports','Settings'],
@@ -18,6 +18,7 @@ export type DashboardAction={label:string;view:string;anchor?:string;resource?:s
 export function dashboardActions(role:Role):DashboardAction[]{
   const management=role==='administrator'?'Administrator':'Headteacher';
   if(role==='administrator'||role==='headteacher')return [
+    ...(role==='headteacher'?[{label:'Teacher assessment records',view:'Assessment Records',mode:'Exercise'}]:[]),
     {label:'Add student',view:management,anchor:'Add-Student'},
     {label:'Add teacher',view:management,anchor:'Add-Teacher'},
     {label:'Assign students to classes',view:management,anchor:'Assign-Students'},

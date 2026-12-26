@@ -60,7 +60,8 @@ export async function checkHeadAction(a:Actor,p:Record<string,unknown>,action:st
    return check((await query('SELECT class_id FROM bms_documents WHERE id=$1',[p.id]))[0]?.class_id);
   case 'review':case 'delete-document':
    return check((await query('SELECT class_id FROM bms_documents WHERE id=$1',[p.id]))[0]?.class_id);
-  case 'scores':case 'publish':case 'save-paper':return check(p.classId);
+  case 'scores':throw Error('Headteachers can only review saved assessments');
+  case 'publish':case 'save-paper':return check(p.classId);
   case 'generate-paper':return;
   default:throw Error('School-wide settings and account security require the administrator');
  }
