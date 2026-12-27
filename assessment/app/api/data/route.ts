@@ -8,7 +8,7 @@ import {actor,origin,scope,documentScope} from '../../../lib/auth';
 import {hash,verify,hashStudentTemporary,hashStaffTemporary} from '../../../lib/crypto';
 import {continuous,exam,manager,years} from '../../../lib/domain';
 const uuid=z.uuid(),text=z.string().trim().min(1).max(250);
-export async function GET(request:Request){try{const a=await actor();if(a.role==='parent')throw new Error('Use the parent dashboard');const url=new URL(request.url);const type=url.searchParams.get('type')??'overview';
+export async function GET(request:Request){try{const a=await actor();if(a.role==='parent'||a.role==='accountant')throw new Error('Use the parent dashboard');const url=new URL(request.url);const type=url.searchParams.get('type')??'overview';
  const ids=headAccess(a);const classes=await query('SELECT id,name,level,department FROM bms_classes WHERE NOT archived AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',[ids]);const subjects=await query('SELECT id,name,frequency FROM bms_subjects WHERE NOT archived ORDER BY name');const periods=await query('SELECT * FROM bms_periods ORDER BY year DESC,term');const assignments=a.role==='student'?[]:await query('SELECT a.*,u.name AS teacher,c.name AS class_name,s.name AS subject FROM bms_assignments a JOIN bms_users u ON u.id=a.teacher_id JOIN bms_classes c ON c.id=a.class_id JOIN bms_subjects s ON s.id=a.subject_id WHERE ($1::boolean OR a.teacher_id=$2) AND ($3::uuid[] IS NULL OR a.class_id=ANY($3))',[manager(a),a.id,ids]);
  if(type==='config'){const [admissions]=await query('SELECT value FROM bms_admission_settings WHERE id=true');return Response.json({classes,subjects,periods,assignments,years:years(),admissionsAccess:a.role==='administrator'||admissions?.value?.staffPermissions?.some((p:{id:string})=>p.id===a.id)});}
  const periodId=url.searchParams.get('periodId')||periods.find(p=>p.active)?.id||null;const classId=url.searchParams.get('classId')||null,subjectId=url.searchParams.get('subjectId')||null;
@@ -23,7 +23,7 @@ export async function GET(request:Request){try{const a=await actor();if(a.role==
  const teachers=ids?new Set(assignments.map(x=>x.teacher_id)).size:manager(a)?Number((await query("SELECT count(*) FROM bms_users WHERE role='teacher' AND NOT disabled"))[0].count):null;
  return Response.json({rows,students,teacherCount:teachers,period:periods.find(p=>p.id===periodId)??null});}
  throw new Error('Unknown request');}catch(e){return Response.json({error:e instanceof Error?e.message:'Unable to load data'},{status:403});}}
-export async function POST(request:Request){try{origin(request);const a=await actor();if(a.role==='parent')throw new Error('Use the parent dashboard');const p=await request.json();const action=text.parse(p.action);
+export async function POST(request:Request){try{origin(request);const a=await actor();if(a.role==='parent'||a.role==='accountant')throw new Error('Use the parent dashboard');const p=await request.json();const action=text.parse(p.action);
  if(action==='manage-head'){await manageHead(a,p);return Response.json({ok:true});}
  await checkHeadAction(a,p,action);
  const ids=headAccess(a);

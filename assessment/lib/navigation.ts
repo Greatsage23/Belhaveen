@@ -1,13 +1,14 @@
 import type {Role} from './domain';
 
 const allowed:Record<Role,readonly string[]>={
+  accountant:['Dashboard','Settings'],
   administrator:['Dashboard','Scorebook','Administrator','Resources','Reports','Overall Performance','Settings'],
   headteacher:['Dashboard','Assessment Records','Scorebook','Headteacher','Resources','Reports','Overall Performance','Settings'],
   teacher:['Dashboard','Scorebook','Teacher Portal','Resources','Settings'],
   parent:['Dashboard','Reports','Resources','Settings'],
   student:['Dashboard','Scorebook','Resources','Reports','Settings'],
 };
-export function canNavigate(role:Role,view:string){return view==='Attendance'?Boolean(allowed[role]):allowed[role]?.includes(view)??false;}
+export function canNavigate(role:Role,view:string){return view==='Attendance'?role!=='accountant'&&Boolean(allowed[role]):allowed[role]?.includes(view)??false;}
 export function navigationLabel(role:Role,view:string){
   if(view==='Attendance'&&role==='administrator')return 'Attendance Management';
   if(role==='student')return ({Dashboard:'My Dashboard',Scorebook:'My Results',Resources:'Learning Resources',Reports:'My Report Cards',Settings:'Change Password'} as Record<string,string>)[view]??view;

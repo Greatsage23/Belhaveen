@@ -21,6 +21,7 @@ async function classesFor(a:Actor){
 export async function GET(req:Request){
  try{
  const a=await actor(),q=new URL(req.url).searchParams,day=z.iso.date().parse(q.get('day')||today());
+ if(a.role==='accountant')deny();
  const periods=await query('SELECT * FROM bms_periods ORDER BY active DESC,year DESC,term');
  const period=q.get('period')||periods[0]?.id||null;
  const family=a.role==='student'||a.role==='parent',admin=a.role==='administrator';

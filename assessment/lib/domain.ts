@@ -7,6 +7,6 @@ export function exam(raw:number|null){if(raw===null)return null;if(!Number.isFin
 export function grade(total:number|null){if(total===null)return 'Incomplete';return total>=80?'A':total>=70?'B':total>=60?'C':total>=50?'D':total>=40?'E':'F';}
 export function total(a:number|null,b:number|null){return a===null||b===null?null:Math.round((Number(a)+Number(b))*100)/100;}
 export function years(){const y=new Date().getFullYear();return Array.from({length:11},(_,i)=>`${y+i}/${y+i+1}`);}
-export type Role='administrator'|'headteacher'|'teacher'|'student'|'parent';
+export type Role='administrator'|'headteacher'|'teacher'|'student'|'parent'|'accountant';
 export type Actor={id:string;name:string;role:Role;must_change:boolean;version:number;department?:string;classIds?:string[];sessionId?:string};
 export function manager(a:Actor){return ['administrator','headteacher'].includes(a.role);}
