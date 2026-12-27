@@ -17,3 +17,13 @@ export function guardianPhone(raw:string){
  if(!/^\+233[25]\d{8}$/.test(number))throw Error('Enter a Ghana mobile number');
  return number;
 }
+
+export function whatsappDraft(name:string,phone:string,status:string,day:string){
+ if(!['Absent','Late'].includes(status))throw Error('Only absences and late arrivals can be shared');
+ const recipient=guardianPhone(phone);
+ const date=new Date(day+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+ const first=name.trim().split(/\s+/)[0]||'Your child';
+ const event=status==='Late'?'arrived late for school':'was marked absent from school';
+ const message='Belhaveen Montessori School\n\nDear Parent or Guardian, '+first+' '+event+' on '+date+'. Please contact the school office if this record is incorrect. Thank you.';
+ return {recipient,message,url:'https://wa.me/'+recipient.slice(1)+'?text='+encodeURIComponent(message)};
+}

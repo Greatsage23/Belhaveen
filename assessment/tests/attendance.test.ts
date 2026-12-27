@@ -18,3 +18,14 @@ test('school week and Ghana mobile formats',()=>{
  assert.equal(guardianPhone('024 111 2222'),'+233241112222');
  assert.throws(()=>guardianPhone('0000'));
 });
+
+import {whatsappDraft} from '../lib/attendance.ts';
+test('WhatsApp prepares an individual message for attendance exceptions',()=>{
+ const draft=whatsappDraft('Amina Example','024 000 0000','Late','2026-11-23');
+ const url=new URL(draft.url);
+ assert.equal(url.origin+url.pathname,'https://wa.me/233240000000');
+ assert.equal(url.searchParams.get('text'),draft.message);
+ assert.match(draft.message,/Amina arrived late.*23 November 2026/);
+ assert.ok(!draft.message.includes('Example'));
+ assert.throws(()=>whatsappDraft('Amina','0240000000','Sick','2026-11-23'));
+});

@@ -15,6 +15,7 @@ const transaction=f=>db.transaction(t=>f({query:async(sql,args)=>{
 await db.exec(read('migrations/001_initial.sql'));
 await db.exec('CREATE TABLE bms_parent_students(parent_id uuid,student_id uuid)');
 await db.exec(read('migrations/027_attendance.sql'));
+await db.exec(read('migrations/028_whatsapp.sql'));
 const [admin,teacher,head,student,other,period,classId,second]=Array.from({length:8},()=>randomUUID());
 for(const [uid,role] of [[admin,'administrator'],[teacher,'teacher'],[head,'headteacher'],[student,'student'],[other,'student']])
  await query("INSERT INTO bms_users(id,name,login,role,password_hash) VALUES($1,$2,$3,$4,'test')",[uid,role,uid,role]);
@@ -37,13 +38,20 @@ async function send(action,fields={},ok=true){
 }
 assert.equal((await get()).classes.length,2);
 await send('assign',{teacherId:teacher});
+await send('whatsapp-contact',{student,phone:'0240000000'},false);
+await send('whatsapp-contact',{student,phone:'0240000000',consent:true});
 user={id:teacher,role:'teacher'};
 assert.equal((await get()).students.length,2);
 await send('submit',{classId:second,revision:0,marks:{}},false);
 await send('save',{revision:0,marks:{[student]:'Absent'}});
 assert.equal((await get()).history.length,0);
+await send('preview',{student,status:'Absent'},false);
 await send('submit',{revision:1,marks:{[student]:'Absent',[other]:'Present'}});
 await send('submit',{revision:2,marks:{[student]:'Absent',[other]:'Present'}},false);
+await send('preview',{student,status:'Absent'});
+await send('preview',{student:other,status:'Present'},false);
+await send('whatsapp-contact',{student,phone:''},false);
+assert.equal((await get()).students.find(s=>s.id===student).phone,null);
 await send('request',{student,status:'Late',reason:'Arrived after register'});
 const change=(await get()).corrections[0].id;
 user={id:head,role:'headteacher',classIds:[second]};
@@ -51,6 +59,13 @@ assert.equal((await get()).history.length,0);
 await send('approve',{change},false);
 user.classIds=[classId];
 await send('approve',{change});
+await send('preview',{student,status:'Late'},false);
+user={id:teacher,role:'teacher'};
+await send('preview',{student,status:'Absent'},false);
+await send('preview',{student,status:'Late'});
+user={id:admin,role:'administrator'};
+await send('whatsapp-contact',{student,phone:''});
+await send('preview',{student,status:'Late'},false);
 for(const account of [{role:'parent',id:admin},{role:'student',id:student}]){
  user=account;const data=await get();
  assert.equal(data.history.length,1);
@@ -68,7 +83,7 @@ await query("UPDATE bms_marks SET status='Absent'");
 await sms.sendAbsences(classId,'2026-11-23');
 assert.equal(sent.length,0);
 user={id:admin,role:'administrator'};
-await send('contact',{student,phone:'0240000000',consent:true});
+await query('INSERT INTO bms_sms_contacts VALUES($1,$2)',[student,'+233240000000']);
 await sms.sendAbsences(classId,'2026-11-23');
 await sms.sendAbsences(classId,'2026-11-23');
 assert.equal(sent.length,1);

@@ -1,11 +1,11 @@
-import {after} from 'next/server';
+
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {actor,origin} from '../../../lib/auth';
 import {query,transaction} from '../../../lib/db';
 import {type Actor,manager} from '../../../lib/domain';
-import {checkRoster,guardianPhone,schoolDay,statuses} from '../../../lib/attendance';
-import {smsActive,sendAbsences} from '../../../lib/attendance-sms';
+import {checkRoster,guardianPhone,whatsappDraft,schoolDay,statuses} from '../../../lib/attendance';
+
 
 const today=()=>new Date().toISOString().slice(0,10);
 const id=z.uuid(),reason=z.string().trim().min(2).max(300);
@@ -37,28 +37,42 @@ export async function GET(req:Request){
  const registers=await query('SELECT class_id,submitted,revision,period_id FROM bms_registers WHERE day=$1 AND class_id=ANY($2::uuid[])',[day,ids]);
  const locked=registers.some(r=>r.class_id===selected&&r.submitted);
  const students=await query(`SELECT s.id,u.name,s.index_number,m.status,CASE WHEN $3 THEN g.phone END AS phone,
- CASE WHEN $3 THEN sms.state END AS sms FROM bms_students s JOIN bms_users u ON u.id=s.id
+ (g.phone IS NOT NULL) AS can_notify FROM bms_students s JOIN bms_users u ON u.id=s.id
  LEFT JOIN bms_marks m ON m.student_id=s.id AND m.class_id=$1 AND m.day=$2
- LEFT JOIN bms_sms_contacts g ON g.student_id=s.id LEFT JOIN bms_attendance_sms sms ON sms.student_id=s.id AND sms.day=$2
+ LEFT JOIN bms_whatsapp_contacts g ON g.student_id=s.id
  WHERE CASE WHEN $4 THEN m.student_id IS NOT NULL ELSE s.class_id=$1 AND NOT u.disabled END ORDER BY u.name`,[selected,day,admin,locked]);
  const corrections=await query(`SELECT x.id,x.student_id,x.day::text AS day,x.previous,x.requested,x.reason,x.approved,u.name,c.name AS class_name
  FROM bms_corrections x JOIN bms_marks m USING(student_id,day) JOIN bms_users u ON u.id=x.student_id
  JOIN bms_classes c ON c.id=m.class_id WHERE m.class_id=ANY($1::uuid[]) ORDER BY (x.approved IS NULL) DESC,x.created_at DESC LIMIT 200`,[ids]);
  const teachers=admin?await query("SELECT id,name FROM bms_users WHERE role='teacher' AND NOT disabled ORDER BY name"):[];
  const holidays=await query('SELECT day::text AS day,reason FROM bms_holidays ORDER BY day DESC');
- return reply({classes,students,history,periods,period,day,selected,registers,corrections,teachers,holidays,today:today(),sms:admin&&smsActive()});
+ return reply({classes,students,history,periods,period,day,selected,registers,corrections,teachers,holidays,today:today()});
  }catch{return Response.json({error:'Cannot access attendance. Check your session and class.'},{status:403})}
 }
 
 export async function POST(req:Request){
  try{
  origin(req);
- const a=await actor(),p=await req.json(),action=z.enum(['assign','holiday','restore','contact','save','submit','request','approve','reject']).parse(p.action);
+ const a=await actor(),p=await req.json(),action=z.enum(['assign','holiday','restore','whatsapp-contact','preview','save','submit','request','approve','reject']).parse(p.action);
  const day=z.iso.date().parse(p.day),classId=id.parse(p.classId),admin=a.role==='administrator';
  if(!(await classesFor(a)).some(c=>c.id===classId))deny();
+ if(action==='preview'){
+  if(!admin&&a.role!=='teacher')deny();
+  const [row]=await query(`SELECT u.name,g.phone,m.status FROM bms_marks m
+    JOIN bms_registers r USING(class_id,day)
+    JOIN bms_whatsapp_contacts g USING(student_id)
+    JOIN bms_students s ON s.id=m.student_id AND s.class_id=m.class_id
+    JOIN bms_users u ON u.id=s.id AND NOT u.disabled
+    WHERE m.student_id=$1 AND m.day=$2 AND m.class_id=$3 AND r.submitted
+    AND m.status IN ('Absent','Late') AND ($4::boolean OR EXISTS
+    (SELECT 1 FROM bms_form_teachers WHERE class_id=m.class_id AND teacher_id=$5))`,
+    [id.parse(p.student),day,classId,admin,a.id]);
+  if(!row||row.status!==p.status)throw Error('Refresh the register and verify the guardian contact and mark.');
+  return reply(whatsappDraft(row.name,row.phone,row.status,day));
+ }
  await transaction(async c=>{
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',['attendance:'+day]);
-  if(['assign','holiday','restore','contact'].includes(action)&&!admin)deny();
+  if(['assign','holiday','restore','whatsapp-contact'].includes(action)&&!admin)deny();
   const register=(await c.query('SELECT * FROM bms_registers WHERE class_id=$1 AND day=$2 FOR UPDATE',[classId,day])).rows[0];
   if(action==='assign'){
    if(!p.teacherId)await c.query('DELETE FROM bms_form_teachers WHERE class_id=$1',[classId]);
@@ -70,13 +84,13 @@ export async function POST(req:Request){
    await c.query('INSERT INTO bms_holidays VALUES($1,$2) ON CONFLICT(day) DO UPDATE SET reason=excluded.reason',[day,reason.parse(p.reason)]);
   }else if(action==='restore'){
    await c.query('DELETE FROM bms_holidays WHERE day=$1',[day]);
-  }else if(action==='contact'){
+  }else if(action==='whatsapp-contact'){
    const student=id.parse(p.student);
    if(!(await c.query('SELECT 1 FROM bms_students WHERE id=$1 AND class_id=$2',[student,classId])).rowCount)deny();
-   if(!p.phone)await c.query('DELETE FROM bms_sms_contacts WHERE student_id=$1',[student]);
+   if(!p.phone)await c.query('DELETE FROM bms_whatsapp_contacts WHERE student_id=$1',[student]);
    else{
     if(p.consent!==true)deny();
-    await c.query('INSERT INTO bms_sms_contacts VALUES($1,$2) ON CONFLICT(student_id) DO UPDATE SET phone=excluded.phone',[student,guardianPhone(z.string().parse(p.phone))]);
+    await c.query('INSERT INTO bms_whatsapp_contacts(student_id,phone,confirmed_by) VALUES($1,$2,$3) ON CONFLICT(student_id) DO UPDATE SET phone=excluded.phone,confirmed_by=$3,confirmed_at=now()',[student,guardianPhone(z.string().parse(p.phone)),a.id]);
    }
   }else if(action==='save'||action==='submit'){
    if(a.role!=='teacher'||day!==today()||!schoolDay(day)||register?.submitted)deny();
@@ -109,7 +123,7 @@ export async function POST(req:Request){
   }
   await c.query('INSERT INTO bms_audit(actor_id,action,target) VALUES($1,$2,$3)',[a.id,'attendance-'+action,[day,classId,p.change||p.student||p.teacherId].join(' ')]);
  });
- if(action==='submit'&&smsActive())after(()=>sendAbsences(classId,day));
+ 
  return reply({ok:true});
  }catch(e){return Response.json({error:e instanceof Error&& !('code' in e)&&!(e instanceof z.ZodError)?e.message:'Check your entries or refresh the register.'},{status:400})}
 }

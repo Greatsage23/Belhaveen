@@ -26,6 +26,9 @@ export default function Attendance({role,onDirty}:{role:string;onDirty?:(value:b
  const [filter,select]=useState({day:'',class:'',period:''}),[range,rangeSet]=useState('Term'),[all,showAll]=useState(false);
  const manager=role==='administrator'||role==='headteacher',admin=role==='administrator',teacher=role==='teacher';
  const serial=useRef(0);
+ const [draft,preview]=useState<Row|null>(null);
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{if(draft)dialog.current?.showModal()},[draft]);
  async function load(){
   const n=++serial.current;
   try{
@@ -51,6 +54,7 @@ export default function Attendance({role,onDirty}:{role:string;onDirty?:(value:b
   try{
    const r=await fetch('/api/attendance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,classId:selected,day,period:d.period,...fields})});
    const result=await r.json();if(!r.ok)throw Error(result.error);
+   if(action==='preview'){preview(result);return}
    edit(false);message(action==='submit'?'Attendance submitted and locked.':'Saved successfully.');await load();
   }catch(e){message((e as Error).message)}finally{wait(false)}
  }
@@ -72,6 +76,13 @@ export default function Attendance({role,onDirty}:{role:string;onDirty?:(value:b
  };
  const corrections=d.corrections.filter((x:Row)=>x.day===day&&students.some(s=>s.id===x.student_id));
  return <div className="att">
+ <dialog ref={dialog} className="att-preview" aria-labelledby="wa-title" onClose={()=>preview(null)}>
+ {draft&&<><h2 id="wa-title">WhatsApp preview</h2><p>Guardian · {draft.recipient}</p>
+ <p style={{whiteSpace:'pre-line',background:'#e4f6ea',padding:16,borderRadius:12}}>{draft.message}</p>
+ <p>Check the recipient and message. Press Send in WhatsApp to deliver it.</p>
+ <div className="actions"><button className="secondary" onClick={()=>dialog.current?.close()}>Cancel</button>
+ <a href={draft.url} className="button att-wa" target="_blank" rel="noopener noreferrer" onClick={()=>dialog.current?.close()}>Open WhatsApp ↗</a></div></>}
+ </dialog>
  <section className="panel no-print"><h2>{manager?'Attendance management':'Morning register'}</h2>
  <fieldset disabled={busy} className="att-controls">{term}
  <label>School day<input type="date" value={day} onChange={e=>{if(e.target.value)change('day',e.target.value)}}/></label>
@@ -85,17 +96,24 @@ export default function Attendance({role,onDirty}:{role:string;onDirty?:(value:b
  <label>Form teacher for {current.name}<select name="teacher" defaultValue={current.teacher_id??''}><option value="">Unassigned</option>{d.teachers.map((t:Row)=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
  <button disabled={busy}>Save assignment</button>
  <button disabled={busy} className="secondary" type="button" onClick={()=>{if(holiday)post('restore');else{const reason=prompt('School-wide holiday on '+day+' — reason');if(reason)post('holiday',{reason})}}}>{holiday?'Remove holiday':'Mark school holiday'}</button></form>
- <p>Absence SMS · {d.sms?'Enabled for confirmed contacts':'Off'} · Use Guardian SMS beside each student to record consent and a verified mobile number.</p></>}
+ <p>WhatsApp alerts are manual. Use Guardian WhatsApp below to confirm each parent’s number and permission. SMS is off.</p></>}
  </section>
  <section className="panel no-print"><h2>{current.name} · {day}</h2><p>{current.teacher||'No form teacher'} · {locked?'Submitted and locked':!open?holiday?.reason||'Weekend':day!==d.today?'Only today’s register can be marked':!period?.active?'Select the active term to mark':dirty?'Unsaved changes':reg?'Draft':'Not submitted'}</p>
+ {teacher&&locked&&<p>Choose Notify parent for absent or late students. Review each message before sending it in WhatsApp.</p>}
  {canMark&&<button className="secondary" onClick={()=>{if(!Object.keys(marks).length||confirm('Replace all marks with Present?')){mark(Object.fromEntries(students.map(s=>[s.id,'Present'])));edit(true)}}}>Mark all present</button>}
  <div className="table-scroll"><table><thead><tr><th>Student</th><th>Morning</th><th>Actions</th></tr></thead><tbody>{students.map(s=><tr key={s.id}>
  <td>{s.name}<br/><small>{s.index_number}</small></td><td>{canMark?<select data-mark={marks[s.id]} aria-label={'Attendance for '+s.name} value={marks[s.id]??''} onChange={e=>{mark({...marks,[s.id]:e.target.value});edit(true)}}><option value="" disabled>Mark attendance</option>{statuses.map(v=><option key={v}>{v}</option>)}</select>:<span data-mark={marks[s.id]}>{marks[s.id]||'Unmarked'}</span>}</td>
- <td>{admin&&<><button className="secondary" disabled={busy} onClick={()=>{const phone=prompt('Verified guardian mobile number. Clear to remove consent.',s.phone??'');if(phone===null)return;if(!phone||confirm('Confirm this guardian opted in to attendance SMS at '+phone+'?'))post('contact',{phone,student:s.id,consent:true})}}>Guardian SMS {s.phone?'✓':''}</button>{s.sms}</>}
+ <td>{admin&&<button className="secondary" disabled={busy} onClick={()=>{
+  const phone=prompt('Verified guardian WhatsApp number. Clear the number to withdraw permission.',s.phone??'');
+  if(phone===null)return;
+  if(confirm(phone?'Confirm the guardian of '+s.name+' agreed to attendance WhatsApp messages at '+phone+'?':'Remove WhatsApp permission for '+s.name+'?'))post('whatsapp-contact',{phone,student:s.id,consent:true});
+ }}>Guardian WhatsApp {s.phone?'✓':''}</button>}
+ {(teacher||admin)&&locked&&['Late','Absent'].includes(s.status)&&(s.can_notify?
+ <button className="att-wa" disabled={busy} onClick={()=>post('preview',{student:s.id,status:s.status})}>Notify parent</button>:<small>WhatsApp contact not confirmed</small>)}
  {teacher&&locked&&<form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);post('request',{student:s.id,status:f.get('status'),reason:f.get('reason')})}}><details><summary>Request correction</summary><select name="status">{statuses.filter(v=>v!==s.status).map(v=><option key={v}>{v}</option>)}</select><input name="reason" placeholder="Reason" required minLength={2}/><button disabled={busy}>Send request</button></details></form>}</td></tr>)}</tbody></table></div>
  {!students.length&&<p>No students in this register.</p>}
  {canMark&&students.length>0&&<div className="actions"><button className="secondary" onClick={()=>post('save',{marks,revision:reg?.revision??0})}>Save progress</button>
- <button disabled={students.some(s=>!marks[s.id])} onClick={()=>{if(confirm('Submit and lock attendance? Enabled absence alerts may be sent.'))post('submit',{marks,revision:reg?.revision??0})}}>Submit attendance</button><span>{Object.keys(marks).length} / {students.length} marked</span></div>}
+ <button disabled={students.some(s=>!marks[s.id])} onClick={()=>{if(confirm('Submit and lock attendance? You can notify parents manually afterwards.'))post('submit',{marks,revision:reg?.revision??0})}}>Submit attendance</button><span>{Object.keys(marks).length} / {students.length} marked</span></div>}
  {corrections.map((x:Row)=><div key={x.id}><p>{x.name} · {x.previous} → {x.requested} · {x.reason} · {x.approved===null?'Pending':x.approved?'Approved':'Rejected'}</p>{manager&&x.approved===null&&<div className="actions">{['approve','reject'].map(action=><button disabled={busy} key={action} onClick={()=>post(action,{change:x.id})}>{action}</button>)}</div>}</div>)}
  </section>
  <section className="panel att-report"><h2>Attendance report · {all?'All assigned classes':current.name}</h2>
